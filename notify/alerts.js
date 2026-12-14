@@ -79,17 +79,18 @@ async function alert(ctx, date, kind, key, text) {
   return "sent";
 }
 
-// WhatsApp disconnected? (Whapi /health: status.text "AUTH" means connected)
+// WhatsApp disconnected? (Whapi /health: status.text "AUTH" means connected). Any other answer is asked again
+// for about 90 seconds first: Whapi reports INIT or LAUNCH for a short while when the channel restarts.
 async function whatsappStatus(ctx) {
   let last = "no answer";
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 4; attempt++) {
     try {
       const r = await ctx.fetch("https://gate.whapi.cloud/health", { headers: { Authorization: `Bearer ${ctx.env.WA_TOKEN}`, Accept: "application/json" } });
       if (r.status === 401 || r.status === 403) return { ok: false, status: `key refused, HTTP ${r.status}` };
-      if (r.ok) { const s = ((await r.json()).status || {}).text || "unknown"; return { ok: s === "AUTH", status: s }; }
-      last = `HTTP ${r.status}`;
+      if (r.ok) { const s = ((await r.json()).status || {}).text || "unknown"; if (s === "AUTH") return { ok: true, status: s }; last = s; }
+      else last = `HTTP ${r.status}`;
     } catch (e) { last = e.message; }
-    if (ctx.wait) await ctx.wait(5000 * attempt);
+    if (attempt < 4 && ctx.wait) await ctx.wait(15000 * attempt);
   }
   return { ok: false, status: last };
 }

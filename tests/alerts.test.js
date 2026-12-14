@@ -23,7 +23,7 @@ function world({ whapi = { status: 200, text: "AUTH" }, tgStatus = 200, waSend =
   const fetch = async (url, o = {}) => {
     calls.push(url);
     if (url.startsWith("https://api.telegram.org/")) { const b = JSON.parse(o.body); sent.push(b); return res(tgStatus, {}); }
-    if (url === "https://gate.whapi.cloud/health") { if (whapi.throw) throw new Error("timeout"); return res(whapi.status, { status: { code: 4, text: whapi.text } }); }
+    if (url === "https://gate.whapi.cloud/health") { if (whapi.throw) throw new Error("timeout"); return res(whapi.status, { status: { code: 4, text: whapi.seq ? (whapi.seq.shift() || whapi.text) : whapi.text } }); }
     if (url === "https://gate.whapi.cloud/messages/text") { group.push(JSON.parse(o.body)); return res(waSend, {}); }
     throw new Error("unexpected " + url);
   };
@@ -49,6 +49,12 @@ const cyrillic = /[а-яё]/i;
       R.check(/the bot's WhatsApp is not connected/.test(w2.sent[0].text) && /What to do/.test(w2.sent[0].text) && toAdminOnly(w2), `WhatsApp ${name}: text and private chat`);
       R.check(await A.whatsappCheck({ ...c, now: at("2026-11-03") }) === "sent", `WhatsApp ${name}: still down the next day, alert again`);
     }
+    const w5 = world({ whapi: { status: 200, text: "AUTH", seq: ["INIT", "LAUNCH"] } }), waits = [];
+    R.check(await A.whatsappCheck(ctx(w5, { wait: async ms => waits.push(ms) })) === "ok" && w5.sent.length === 0 && waits.join() === "15000,30000",
+      "WhatsApp INIT then LAUNCH then AUTH (channel restarting): asked again, no alert");
+    const w6 = world({ whapi: { status: 200, text: "INIT" } }), waits6 = [];
+    R.check(await A.whatsappCheck(ctx(w6, { wait: async ms => waits6.push(ms) })) === "sent" && w6.sent.length === 1 && /Whapi: INIT/.test(w6.sent[0].text) && waits6.join() === "15000,30000,45000",
+      "WhatsApp INIT for 90 seconds: alert after 4 checks");
     const w3 = world({ whapi: { status: 200, text: "QR" } });
     R.check(await A.whatsappCheck(ctx(w3, { env: { ...ENV, SEND_MODE: "telegram" } })) === "skip" && !w3.calls.length, "WhatsApp: not checked in Telegram mode");
     const w4 = world({ whapi: { status: 200, text: "QR" } });
@@ -107,7 +113,8 @@ const cyrillic = /[а-яё]/i;
       await quiet(() => N.send(text));
       R.check(w.group.length === 3 && w.sent.length === 2, `WhatsApp failed: 3 tries, then 2 Telegram messages (${w.group.length}, ${w.sent.length})`);
       R.check(w.sent[0].text === "WhatsApp didn't send. Forward the next message to the family group." && w.sent[1].text === text, "WhatsApp failed: the alert, then exactly the family message");
-      R.check(toAdminOnly(w) && !w.sent[0].reply_markup && w.sent[1].reply_markup, "WhatsApp failed: private chat; the message keeps its WhatsApp button");
+      const fits = ("https://wa.me/?text=" + encodeURIComponent(text)).length <= 2000;   // longer: sent without the button, as notify.js does
+      R.check(toAdminOnly(w) && !w.sent[0].reply_markup && !!w.sent[1].reply_markup === fits, `WhatsApp failed: private chat; the message keeps its WhatsApp button when it fits (${fits ? "fits" : "too long, plain"})`);
       // WhatsApp works: nothing to the admin
       const w2 = world(); global.fetch = w2.fetch;
       await quiet(() => N.send(text));
@@ -168,5 +175,5 @@ const cyrillic = /[а-яё]/i;
   R.check(!/^const .*require\("\.\/alerts"\)/m.test(nj), "notify.js: alerts.js only loaded when sending (Vercel builds messages without it)");
 
   fs.rmSync(DIR, { recursive: true, force: true });
-  R.done("WhatsApp down (QR, 401, timeout), token 30/7 days, phone every 10 days for a year, WhatsApp failed and late with the exact message, group refused, English only");
+  R.done("WhatsApp down (QR, 401, timeout, INIT rechecked), token 30/7 days, phone every 10 days for a year, WhatsApp failed and late with the exact message, group refused, English only");
 })().catch(e => { console.error(e); process.exit(1); });
